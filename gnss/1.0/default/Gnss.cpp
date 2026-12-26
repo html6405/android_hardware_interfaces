@@ -18,6 +18,8 @@
 
 #include "Gnss.h"
 #include <GnssUtils.h>
+#include <cstring>
+#include <sys/system_properties.h>
 
 namespace android {
 namespace hardware {
@@ -260,8 +262,22 @@ void Gnss::nmeaCb(GpsUtcTime timestamp, const char* nmea, int length) {
         return;
     }
 
+    static const bool exynos4 = [] {
+        char platform[PROP_VALUE_MAX] = {};
+        __system_property_get("ro.board.platform", platform);
+        return std::strcmp(platform, "exynos4") == 0;
+    }();
     android::hardware::hidl_string nmeaString;
-    nmeaString.setToExternal(nmea, length);
+    if (exynos4) {
+        // Samsung may supply exactly length bytes without a trailing NUL.
+        // setToExternal probes data[length] even on the legacy HIDL fallback.
+        if (nmea == nullptr || length <= 0 || length > 4096) {
+            return;
+        }
+        nmeaString = android::hardware::hidl_string(nmea, static_cast<size_t>(length));
+    } else {
+        nmeaString.setToExternal(nmea, length);
+    }
     auto ret = sGnssCbIface->gnssNmeaCb(timestamp, nmeaString);
     if (!ret.isOk()) {
         ALOGE("%s: Unable to invoke callback", __func__);
